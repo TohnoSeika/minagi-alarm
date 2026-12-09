@@ -22,6 +22,9 @@ static TRAY_ICON: OnceLock<TrayIcon<tauri::Wry>> = OnceLock::new();
 static WALLPAPER_MODE: AtomicBool = AtomicBool::new(false);
 /// 这次是开机自启（--hidden）——窗口再怎么样都不该自己露脸
 static STARTED_HIDDEN: AtomicBool = AtomicBool::new(false);
+/// 前端来打过招呼没有——打过就说明它活着，兜底露脸不该再插手
+/// （否则用户启动后 15 秒内收进托盘，兜底会准点把窗口又叫出来）
+static FRONTEND_READY: AtomicBool = AtomicBool::new(false);
 
 // ─── Store ──────────────────────────────────────────────────────────
 
@@ -553,6 +556,8 @@ fn show_alert_notification(app: tauri::AppHandle, title: String, body: String) -
 /// 开机自启（--hidden）时就算前端说了也不算，继续藏着
 #[tauri::command]
 fn show_window_when_ready(app: tauri::AppHandle) {
+    // 先记下「前端活过来了」——哪怕这次是 --hidden 不露脸，兜底也不必再管了
+    FRONTEND_READY.store(true, Ordering::SeqCst);
     if STARTED_HIDDEN.load(Ordering::SeqCst) {
         return;
     }
@@ -571,6 +576,10 @@ fn spawn_show_fallback(app: tauri::AppHandle) {
     let delay = if cfg!(debug_assertions) { 8 } else { 15 };
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(delay));
+        // 前端已经打过招呼——这会儿窗口藏着多半是用户自己收进了托盘，别去打扰
+        if FRONTEND_READY.load(Ordering::SeqCst) {
+            return;
+        }
         let Some(window) = app.get_webview_window("main") else {
             return;
         };
