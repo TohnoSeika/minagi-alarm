@@ -20,6 +20,7 @@
         "minHeight": 480,
         "maxHeight": 480,
         "resizable": false,
+        "maximizable": false,
         "decorations": false,
         "transparent": false,
         "visible": false,
