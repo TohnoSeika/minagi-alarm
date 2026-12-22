@@ -106,6 +106,9 @@ function App() {
   const [clockHelpVisible, setClockHelpVisible] = useState(true)
   const [stickyNotes, setStickyNotes] = useState<StickyData[]>([])
   const [noteOrder, setNoteOrder] = useState<string[]>([])
+  // 给右键新建时判断是否已到 5 张——ref 同步拿最新列表，不会连点超限
+  const stickyNotesRef = useRef<StickyData[]>([])
+  stickyNotesRef.current = stickyNotes
   const [clockHelpLeaving, setClockHelpLeaving] = useState(false)
   const [showClockMusic, setShowClockMusic] = useState(false)
   const [musicLeaving, setMusicLeaving] = useState(false)
@@ -611,17 +614,17 @@ function App() {
   }, [saveStickyNotes])
 
   const handleNoteAdd = useCallback((x: number, y: number) => {
+    const prev = stickyNotesRef.current
+    if (prev.length >= 5) return
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
     // 约束位置确保图钉不会跑出窗口
     const cx = Math.max(2, Math.min(98, x))
     const cy = Math.max(26, Math.min(96, y))
-    setStickyNotes(prev => {
-      if (prev.length >= 5) return prev
-      const next = [...prev, { id, text: '', x: cx, y: cy }]
-      saveStickyNotes(next)
-      return next
-    })
-    setNoteOrder(prev => [...prev, id])
+    const next = [...prev, { id, text: '', x: cx, y: cy }]
+    stickyNotesRef.current = next
+    setStickyNotes(next)
+    setNoteOrder(order => [...order, id])
+    saveStickyNotes(next)
   }, [saveStickyNotes])
 
   const handleNoteFocus = useCallback((id: string) => {

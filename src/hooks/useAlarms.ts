@@ -73,6 +73,7 @@ function parseTime(time: string): [number, number] {
 export function useAlarms() {
   const [alarms, setAlarms] = useState<Alarm[]>([])
   const [alarmsLoaded, setAlarmsLoaded] = useState(false)
+  const [firedLoaded, setFiredLoaded] = useState(false)
   const [alertActive, setAlertActive] = useState(false)
   const [alertLabel, setAlertLabel] = useState<string>('')
   const [triggeredAlarmId, setTriggeredAlarmId] = useState<string | null>(null)
@@ -96,6 +97,7 @@ export function useAlarms() {
         }
       })
       .catch(() => {})
+      .finally(() => setFiredLoaded(true))
   }, [])
 
   /** 写回记录时顺便扔掉前天的，别让这个列表越攒越长 */
@@ -136,8 +138,10 @@ export function useAlarms() {
     window.electronAPI.storeSet(STORAGE_KEY, alarms).catch(() => {})
   }, [alarms])
 
-  // 每秒检查闹钟
+  // 每秒检查闹钟——等闹钟列表和已响记录都读完再开始，免得把响过的又补一遍
   useEffect(() => {
+    if (!alarmsLoaded || !firedLoaded) return
+
     const check = () => {
       const now = new Date()
       const nowMs = now.getTime()
@@ -211,7 +215,7 @@ export function useAlarms() {
     return () => {
       if (checkTimer.current) clearInterval(checkTimer.current)
     }
-  }, [alarms, persistFired])
+  }, [alarms, persistFired, alarmsLoaded, firedLoaded])
 
   const addAlarm = useCallback((alarm: Omit<Alarm, 'id' | 'createdAt'>) => {
     const newAlarm: Alarm = {

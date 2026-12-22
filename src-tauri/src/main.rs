@@ -33,29 +33,30 @@ fn get_store_path(app: &tauri::AppHandle) -> PathBuf {
     path.join("minagi-alarm-store.json")
 }
 
-/// 存储文件坏了，先留一份副本——别让下一次保存把原来的数据彻底盖掉
-fn back_up_corrupt_store(store_path: &Path) -> PathBuf {
+/// 存储文件坏了：先备份成 .bad，再把坏文件挪走，让应用能用空存储继续跑
+/// （备份失败就保留原文件并报错，不拿空对象去盖它）
+fn discard_corrupt_store(store_path: &Path, reason: &str) -> Result<(), String> {
     let backup_path = PathBuf::from(format!("{}.bad", store_path.to_string_lossy()));
-    if let Err(err) = fs::copy(store_path, &backup_path) {
-        eprintln!("备份损坏的存储文件失败: {}", err);
-    }
-    backup_path
+    fs::copy(store_path, &backup_path).map_err(|e| format!("备份损坏的存储文件失败: {}", e))?;
+    fs::remove_file(store_path).map_err(|e| e.to_string())?;
+    eprintln!("[存储] {}，已备份到 {}，将重新建立存储", reason, backup_path.display());
+    Ok(())
 }
 
-/// 读取并解析存储文件；损坏时先备份再返回错误，绝不拿空对象覆盖它
+/// 读取并解析存储文件；损坏时先备份再重建空存储，别让读写一直卡在坏文件上
 fn read_store(store_path: &Path) -> Result<Value, String> {
     let content = fs::read_to_string(store_path).map_err(|e| e.to_string())?;
-    let store: Value = serde_json::from_str(&content).map_err(|e| {
-        let backup = back_up_corrupt_store(store_path);
-        format!("存储文件损坏（{}），已备份到 {}", e, backup.display())
-    })?;
-
-    if !store.is_object() {
-        let backup = back_up_corrupt_store(store_path);
-        return Err(format!("存储文件格式不对，已备份到 {}", backup.display()));
+    match serde_json::from_str::<Value>(&content) {
+        Ok(value @ Value::Object(_)) => Ok(value),
+        Ok(_) => {
+            discard_corrupt_store(store_path, "内容格式不对")?;
+            Ok(Value::Object(serde_json::Map::new()))
+        }
+        Err(err) => {
+            discard_corrupt_store(store_path, &format!("文件损坏（{}）", err))?;
+            Ok(Value::Object(serde_json::Map::new()))
+        }
     }
-
-    Ok(store)
 }
 
 #[tauri::command]
@@ -75,7 +76,7 @@ fn set_store(app: tauri::AppHandle, key: String, value: Value) -> Result<(), Str
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
 
-    // 读不出来就直接报错收手——原来那份坏文件还留在磁盘上，前端至少不会把空数据写回去
+    // 读到损坏文件时 read_store 已先备份再重建，这里拿到的一定是可写的对象
     let mut store: Value = if store_path.exists() {
         read_store(&store_path)?
     } else {

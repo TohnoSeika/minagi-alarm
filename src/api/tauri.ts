@@ -87,45 +87,49 @@ function animateOpacity(target: number, duration: number): Promise<void> {
 
 const FILE_PREFIX = 'file:'
 let persistedBackground = { image: '', stored: '' }
-// 同一张图正在写盘时后来的调用等它就好——拖滑块一秒能触发几十次设置保存
-let backgroundInFlight: { image: string; promise: Promise<string> } | null = null
+
+// 背景图的保存 / 清除 / 读回都排成一队——前一个落盘了再动下一个
+// 不然刚选完图就点清除、或者连续换两张图时，会把文件删乱、缓存也对不上
+let backgroundQueue: Promise<void> = Promise.resolve()
+
+function enqueueBackground<T>(task: () => Promise<T>): Promise<T> {
+  const run = backgroundQueue.then(task)
+  backgroundQueue = run.then(() => undefined, () => undefined)
+  return run
+}
 
 /** 把 data URL 存成 app data 里的图片文件，返回 "file:路径" */
 async function persistBackground(image: string): Promise<string> {
-  if (!image.startsWith('data:')) {
-    // 清空背景图时把磁盘上那张也删掉，别留一个没人用的孤儿文件
-    if (image === '' && persistedBackground.stored) {
-      persistedBackground = { image: '', stored: '' }
-      await invoke('clear_background_image').catch(() => {})
+  return enqueueBackground(async () => {
+    if (!image.startsWith('data:')) {
+      // 清空背景图时把磁盘上那张也删掉，别留一个没人用的孤儿文件
+      if (image === '' && persistedBackground.stored) {
+        persistedBackground = { image: '', stored: '' }
+        await invoke('clear_background_image').catch(() => {})
+      }
+      return image
     }
-    return image
-  }
-  if (image === persistedBackground.image) return persistedBackground.stored
-  if (backgroundInFlight?.image === image) return backgroundInFlight.promise
+    // 同一张图已经存过了（拖滑块会频繁触发保存）——直接用现成的路径
+    if (image === persistedBackground.image) return persistedBackground.stored
 
-  const promise = invoke<string>('save_background_image', { dataUrl: image })
-    .then(path => {
-      persistedBackground = { image, stored: `${FILE_PREFIX}${path}` }
-      return persistedBackground.stored
-    })
-    .finally(() => {
-      if (backgroundInFlight?.image === image) backgroundInFlight = null
-    })
-
-  backgroundInFlight = { image, promise }
-  return promise
+    const path = await invoke<string>('save_background_image', { dataUrl: image })
+    persistedBackground = { image, stored: `${FILE_PREFIX}${path}` }
+    return persistedBackground.stored
+  })
 }
 
 /** 把 "file:路径" 读回 data URL，供 <img> 用 */
 async function restoreBackground(stored: string): Promise<string> {
   if (!stored.startsWith(FILE_PREFIX)) return stored
 
-  const path = stored.slice(FILE_PREFIX.length)
-  const data = await invoke<string | null>('read_file_as_data_url', { path })
-  if (!data) return ''
+  return enqueueBackground(async () => {
+    const path = stored.slice(FILE_PREFIX.length)
+    const data = await invoke<string | null>('read_file_as_data_url', { path })
+    if (!data) return ''
 
-  persistedBackground = { image: data, stored }
-  return data
+    persistedBackground = { image: data, stored }
+    return data
+  })
 }
 
 /**
