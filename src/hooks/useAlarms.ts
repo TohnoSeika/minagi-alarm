@@ -35,6 +35,8 @@ interface SnoozeRecord {
   until: number
   alarmId: string
   label: string
+  /** 贪睡那一刻闹钟的开关状态——用来发现用户中途手动关了/改了它 */
+  enabledAtSnooze?: boolean
 }
 
 function generateId(): string {
@@ -70,10 +72,13 @@ function parseTime(time: string): [number, number] {
 
 export function useAlarms() {
   const [alarms, setAlarms] = useState<Alarm[]>([])
+  const [alarmsLoaded, setAlarmsLoaded] = useState(false)
   const [alertActive, setAlertActive] = useState(false)
   const [alertLabel, setAlertLabel] = useState<string>('')
   const [triggeredAlarmId, setTriggeredAlarmId] = useState<string | null>(null)
 
+  const alarmsRef = useRef<Alarm[]>([])
+  alarmsRef.current = alarms
   const firedKeys = useRef<Set<string>>(new Set())
   const checkTimer = useRef<ReturnType<typeof setInterval> | null>(null)
   const snoozeAlarmIdRef = useRef<string | null>(null)
@@ -119,6 +124,7 @@ export function useAlarms() {
       } finally {
         // 读完才允许回写——不然启动时那一次空数组会把存储里的闹钟洗掉
         loadedRef.current = true
+        setAlarmsLoaded(true)
       }
     }
     load()
@@ -249,6 +255,10 @@ export function useAlarms() {
   const dismissAlert = useCallback(() => {
     setAlertActive(false)
     setTriggeredAlarmId(null)
+  }, [])
+
+  /** 单独收掉贪睡——和「关掉当前弹窗」分开，免得关倒计时弹窗时误伤闹钟贪睡 */
+  const cancelSnooze = useCallback(() => {
     setSnoozeUntil(0)
     snoozeAlarmIdRef.current = null
     clearSnoozeRecord()
@@ -260,11 +270,25 @@ export function useAlarms() {
     alertLabelRef.current = alertLabel
   }, [alertLabel])
 
+  /**
+   * 贪睡到点时，那个闹钟还该不该响？
+   * 删掉的直接不响；贪睡期间开关被用户动过也取消。
+   * 一次性闹钟响过会自动关闭，所以旧记录没有开关快照时，对它网开一面。
+   */
+  const canRingSnooze = useCallback((alarmId: string | null, enabledAtSnooze?: boolean): boolean => {
+    if (!alarmId) return true // 旧记录没有 alarmId，保持原来的补响行为
+    const alarm = alarmsRef.current.find(a => a.id === alarmId)
+    if (!alarm) return false
+    if (typeof enabledAtSnooze === 'boolean') return alarm.enabled === enabledAtSnooze
+    return alarm.enabled || alarm.repeat === 'once'
+  }, [])
+
   /** 贪睡到点——把弹窗和音效重新叫起来 */
   const ringSnoozedAlarm = useCallback((alarmId: string | null, label: string) => {
     setSnoozeUntil(0)
     setAlertLabel(label || i18n.t('alarm.alert.title'))
     setTriggeredAlarmId(alarmId)  // 恢复闹钟 ID，这样 App.tsx 的 alertSoundRef 能拿到正确的音效
+    snoozeAlarmIdRef.current = alarmId  // 再贪睡一次也要认得它，重启后才接得上
     setAlertActive(true)
     snoozeTimerRef.current = null
   }, [])
@@ -272,22 +296,31 @@ export function useAlarms() {
   const snoozeAlert = useCallback(() => {
     const label = alertLabelRef.current
     const alarmId = snoozeAlarmIdRef.current  // 记住是哪个闹钟被贪睡
+    const target = alarmId ? alarmsRef.current.find(a => a.id === alarmId) : undefined
+    const enabledAtSnooze = target ? target.enabled : undefined
     const until = Date.now() + SNOOZE_MS
     setSnoozeUntil(until)
     setAlertActive(false)
     setTriggeredAlarmId(null)
     // 记到存储里——应用重启后还能接上这次贪睡
-    window.electronAPI.storeSet(SNOOZE_KEY, { until, alarmId, label }).catch(() => {})
+    window.electronAPI.storeSet(SNOOZE_KEY, { until, alarmId, label, enabledAtSnooze }).catch(() => {})
     // 5分钟后用独立定时器再次触发
     if (snoozeTimerRef.current) clearTimeout(snoozeTimerRef.current)
     snoozeTimerRef.current = setTimeout(() => {
       clearSnoozeRecord()
+      if (!canRingSnooze(alarmId, enabledAtSnooze)) {
+        setSnoozeUntil(0)
+        snoozeAlarmIdRef.current = null
+        snoozeTimerRef.current = null
+        return
+      }
       ringSnoozedAlarm(alarmId, label)
     }, SNOOZE_MS)
-  }, [clearSnoozeRecord, ringSnoozedAlarm])
+  }, [clearSnoozeRecord, ringSnoozedAlarm, canRingSnooze])
 
-  // 启动时接上没走完的贪睡
+  // 启动时接上没走完的贪睡——等闹钟列表读完再判断，免得把还在加载当成已删除
   useEffect(() => {
+    if (!alarmsLoaded) return
     let cancelled = false
     window.electronAPI.storeGet(SNOOZE_KEY).then(data => {
       if (cancelled || !data || typeof data !== 'object') return
@@ -296,6 +329,13 @@ export function useAlarms() {
 
       const label = record.label || i18n.t('alarm.alert.title')
       const left = record.until - Date.now()
+      const enabledAtSnooze = typeof record.enabledAtSnooze === 'boolean' ? record.enabledAtSnooze : undefined
+
+      // 闹钟已经不在了或中途被关掉——贪睡作废
+      if (!canRingSnooze(record.alarmId, enabledAtSnooze)) {
+        clearSnoozeRecord()
+        return
+      }
 
       if (left > 0) {
         setSnoozeUntil(record.until)
@@ -303,6 +343,12 @@ export function useAlarms() {
         snoozeAlarmIdRef.current = record.alarmId
         snoozeTimerRef.current = setTimeout(() => {
           clearSnoozeRecord()
+          if (!canRingSnooze(record.alarmId!, enabledAtSnooze)) {
+            setSnoozeUntil(0)
+            snoozeAlarmIdRef.current = null
+            snoozeTimerRef.current = null
+            return
+          }
           ringSnoozedAlarm(record.alarmId!, label)
         }, left)
         return
@@ -320,7 +366,7 @@ export function useAlarms() {
         snoozeTimerRef.current = null
       }
     }
-  }, [clearSnoozeRecord, ringSnoozedAlarm])
+  }, [alarmsLoaded, clearSnoozeRecord, ringSnoozedAlarm, canRingSnooze])
 
   return {
     alarms,
@@ -333,6 +379,7 @@ export function useAlarms() {
     triggeredAlarmId,
     snoozeUntil,
     dismissAlert,
+    cancelSnooze,
     snoozeAlert,
   }
 }

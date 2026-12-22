@@ -308,8 +308,19 @@ function App() {
 
       // 旧版本把整张图的 base64 存在设置里——读到之后顺手迁移成独立文件
       const wasInlineImage = typeof loaded.bgImage === 'string' && loaded.bgImage.startsWith('data:')
+      const hadStoredBackground = typeof loaded.bgImage === 'string' && loaded.bgImage !== ''
+      let backgroundLost = false
       if (typeof loaded.bgImage === 'string') {
-        loaded.bgImage = await window.electronAPI.restoreBackground(loaded.bgImage)
+        try {
+          loaded.bgImage = await window.electronAPI.restoreBackground(loaded.bgImage)
+        } catch {
+          // 背景图文件不在了（被清理、换电脑等）——只丢掉这张图，别的设置照常加载
+          loaded.bgImage = ''
+          loaded.bgScale = 1
+          loaded.bgOffsetX = 0
+          loaded.bgOffsetY = 0
+        }
+        backgroundLost = hadStoredBackground && loaded.bgImage === ''
       }
 
       const merged = { ...DEFAULT_SETTINGS, ...loaded }
@@ -318,7 +329,8 @@ function App() {
       // 窗口透明度在启动时就应用，别等用户先进一次设置页
       window.electronAPI.setOpacity(merged.opacity)
 
-      if (wasInlineImage) persistSettings(merged)
+      // 内联旧图要搬家；失效的背景图引用也要顺手清掉，别每次启动都白找一遍
+      if (wasInlineImage || backgroundLost) persistSettings(merged)
 
       // 冷启动时根据启动页面设置自动切换
       if (loaded.startupPage === 'clock') {
@@ -832,7 +844,7 @@ function App() {
 
       {alarms.snoozeUntil > 0 && (
         <SnoozeIndicator snoozeUntil={alarms.snoozeUntil} label={alarms.alertLabel}
-          onCancel={() => { alarms.dismissAlert(); stopSound(); soundPlayedRef.current = false }} />
+          onCancel={() => { alarms.cancelSnooze(); stopSound(); soundPlayedRef.current = false }} />
       )}
 
       {!clockMode && <TabBar current={page} onChange={setPage} />}
