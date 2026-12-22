@@ -162,7 +162,7 @@
       "change": "Change background",
       "select": "Select background",
       "adjust": "🔍 Adjust background position & size",
-      "default": "🌸 Use default background",
+      "default": "🌸 Restore defaults",
       "clear": "✕ Clear background",
       "opacity": "Background opacity"
     },

@@ -465,6 +465,10 @@ function App() {
       bgScale: DEFAULT_BG_SCALE,
       bgOffsetX: DEFAULT_BG_OFFSET_X,
       bgOffsetY: DEFAULT_BG_OFFSET_Y,
+      // 恢复默认＝默认壁纸 + 三个透明度一起回到初始值
+      opacity: DEFAULT_SETTINGS.opacity,
+      wallpaperOpacity: DEFAULT_SETTINGS.wallpaperOpacity,
+      bgOpacity: DEFAULT_SETTINGS.bgOpacity,
     }
     setSettings(next)
     persistSettings(next)
