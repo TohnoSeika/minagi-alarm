@@ -102,11 +102,14 @@ Watch the introduction video on Bilibili: [Minagi Alarm 介绍视频](https://ww
 
 Download the latest installer from the [Releases](https://github.com/TohnoSeika/minagi-alarm/releases) page.
 
-> 💡 Current version **v1.6.1**, ~20 MB installer. Windows build is an NSIS setup program.
+> 💡 Current version **v1.6.2**, ~20 MB installer. Windows build is an NSIS setup program.
 
 ---
 
 ## 📋 Changelog
+
+### v1.6.2
+1. Fixed the window popping back up when clicking minimize after starting a countdown, and improved the feature code and UI experience.
 
 ### v1.6.1
 1. Missed alarms ring within a 10-minute window; occurrences that already rang are remembered so they won't repeat after a restart. One-time alarms switch off automatically once the window passes.
